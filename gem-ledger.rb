@@ -30,8 +30,19 @@ def norm(tag) = tag.start_with?("v") ? tag : "v#{tag}"
 def fetch_lock(tag)
   uri = URI("https://raw.githubusercontent.com/#{REPO}/#{norm(tag)}/#{LOCK}")
   res = Net::HTTP.get_response(uri)
-  abort "cannot fetch #{uri} (HTTP #{res.code})" unless res.is_a?(Net::HTTPSuccess)
-  res.body
+  return res.body if res.is_a?(Net::HTTPSuccess)
+
+  # Since the lockless variant-Gemfile change (metanorma-docker#291) a tag
+  # carries no committed lock: the bundle resolves at build time. The
+  # release's resolved lock is archived in metanorma/versions, keyed by the
+  # cli version.
+  vuri = URI("https://raw.githubusercontent.com/metanorma/versions/main/data/gemfile/#{norm(tag)}/Gemfile.lock.archived")
+  vres = Net::HTTP.get_response(vuri)
+  unless vres.is_a?(Net::HTTPSuccess)
+    abort "cannot fetch #{uri} (HTTP #{res.code}) nor #{vuri} (HTTP #{vres.code})"
+  end
+
+  vres.body
 end
 
 def parse_versions(lock_body)
@@ -106,7 +117,7 @@ n_unchanged = unchanged.values.sum(&:size)
 out = [
   "### Ribose-managed gem versions — #{norm(TAG2).delete_prefix('v')} wave",
   "",
-  "Resolved versions of every Ribose-managed gem (per `GEM-OWNERSHIP.md`) in the shipped state, from the frozen bundle (`#{LOCK}` at the `#{REPO}` #{norm(TAG2)} tag), **diffed against the previous wave's frozen bundle (#{norm(TAG1)})**:",
+  "Resolved versions of every Ribose-managed gem (per `GEM-OWNERSHIP.md`) in the shipped state, from the frozen bundle (`#{norm(TAG2)}`: the tag's `#{LOCK}` where committed, otherwise its archived lock in `metanorma/versions`), **diffed against the previous wave's frozen bundle (#{norm(TAG1)})**:",
   "",
   "- **#{changed.count { |r| r[3] == :changed }} version changes** carried into this wave",
   "- **#{changed.count { |r| r[3] == :new }} gems newly added** to the bundle#{added_names.empty? ? '' : ': ' + added_names.join(', ')}",
