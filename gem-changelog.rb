@@ -51,8 +51,20 @@ end
 def lock_versions(tag)
   uri = URI("https://raw.githubusercontent.com/#{LOCK_REPO}/#{norm(tag)}/#{LOCK}")
   res = Net::HTTP.get_response(uri)
-  abort "cannot fetch #{uri} (HTTP #{res.code})" unless res.is_a?(Net::HTTPSuccess)
-  res.body.scan(/^    ([a-zA-Z0-9_.-]+) \(([^\s()]+)\)$/).to_h
+  body = if res.is_a?(Net::HTTPSuccess)
+           res.body
+         else
+           # Since the lockless variant-Gemfile change (metanorma-docker#291)
+           # a tag carries no committed lock: the release's resolved lock is
+           # archived in metanorma/versions, keyed by the cli version.
+           vuri = URI("https://raw.githubusercontent.com/metanorma/versions/main/data/gemfile/#{norm(tag)}/Gemfile.lock.archived")
+           vres = Net::HTTP.get_response(vuri)
+           unless vres.is_a?(Net::HTTPSuccess)
+             abort "cannot fetch #{uri} (HTTP #{res.code}) nor #{vuri} (HTTP #{vres.code})"
+           end
+           vres.body
+         end
+  body.scan(/^    ([a-zA-Z0-9_.-]+) \(([^\s()]+)\)$/).to_h
 end
 
 def manifest
