@@ -44,8 +44,17 @@ becomes "Latest" regardless of version.
 
 The metanorma/versions repository holds the resolved Gemfile.lock of every
 released Docker container (consumed by actions-mn/setup). Publish the new
-container's lockfile there, keyed by image version. A container released
+container's lockfile there, keyed by image version: the `fetch-gemfile`
+refresh extracts it once the image tag exists (the entry's `published_at` is
+the Docker-channel publication time; the provenance entry from the cli
+publish fills in early with `gemfile_exists: false`). A container released
 without its metanorma/versions entry is invisible to setup-based consumers.
+
+Since the lockless variant-Gemfile change (metanorma-docker#291) the docker
+tag carries no committed lock — the tree resolves inside the image build —
+so the archived lock in `data/gemfile/<tag>/Gemfile.lock.archived` is also
+the ledger's source for that release (`gem-ledger.rb` / `gem-changelog.rb`
+fall back to it when the tag has no `metanorma-debian/Gemfile.lock`).
 
 ## docker verification (Tier 5)
 
@@ -63,16 +72,20 @@ dispatch the docker build workflow manually and say so in the report.
 
 ### docker deep verification (fresh digest is NOT fresh content)
 
-1. **Publish-log gem check**: grep the Build+publish job log for
-   `Installing <gem> <expected-version>` for every bundled gem. Reruns rebuild
-   from the tag's frozen tree — a green matrix and a fresh digest can coexist
-   with stale gems if the lock predates the wave.
-2. **Float guard**: the relock resolves parser-layer gems (yeptris,
+1. **Publish-log gem check**: the images are lockless since the
+   variant-Gemfile change (metanorma-docker#291): the tag pins only
+   `metanorma-cli`, and each variant resolves its tree inside its own build.
+   Grep the Build/Build+publish log for `Installing <gem> <version>` and
+   verify every wave gem resolves at or above the version the gate validated
+   — a green matrix and a fresh digest can coexist with an older resolved
+   tree when a constraint caps it. The release's resolved lock is archived
+   in `metanorma/versions` (`data/gemfile/<tag>/Gemfile.lock.archived`).
+2. **Float guard**: the build resolves parser-layer gems (yeptris,
    lutaml-model, parsanol) fresh. A parser regression ships as a matrix
    failure — yeptris 0.6.66.0 corrupted YAML parsing under Ruby 4.0 and broke
-   png_conform's diagnostics catalog in 20 of 26 jobs (2026-11-14). Pin the
-   lock back to the last good version and file upstream; do not ship a
-   known-bad float.
+   png_conform's diagnostics catalog in 20 of 26 jobs (2026-11-14). Cap the
+   Gemfile (or pin the cli floor) back to the last good version and file
+   upstream; do not ship a known-bad float.
 3. **Hub state**: `last_updated` moved and the digest changed. If the Hub did
    not update but the run says success, the publish job was skipped (check the
    job list, not just the run conclusion).
